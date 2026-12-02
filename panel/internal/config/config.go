@@ -27,8 +27,8 @@ type PanelConfig struct {
 }
 
 type AuthConfig struct {
-	User           string `toml:"user"`
-	BcryptHash     string `toml:"bcrypt-hash"`
+	User       string `toml:"user"`
+	BcryptHash string `toml:"bcrypt-hash"`
 }
 
 // Default 返回带合理默认值的 PanelConfig。

@@ -21,7 +21,7 @@ type TelegoConfig struct {
 	General struct {
 		BindTo string `toml:"bind-to"`
 	} `toml:"general"`
-	Secrets map[string]string `toml:"secrets"`
+	Secrets     map[string]string `toml:"secrets"`
 	TLSFronting struct {
 		MaskHost string `toml:"mask-host"`
 	} `toml:"tls-fronting"`
