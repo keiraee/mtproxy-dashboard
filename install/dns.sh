@@ -7,9 +7,9 @@
 #   manual     : DOMAIN
 # 产出：DOMAIN（完整域名）、公网 IP 探测、A 记录就绪、DNS 传播确认。
 
-log()  { echo -e "\033[1;32m[+]\033[0m $*"; }
-warn() { echo -e "\033[1;33m[!]\033[0m $*"; }
-die()  { echo -e "\033[1;31m[x]\033[0m $*"; exit 1; }
+log()  { printf '\033[1;36m[%s]\033[0m %s\n' "$(date '+%H:%M:%S')" "$*"; }
+warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[1;31m[ERROR]\033[0m %s\n' "$*" >&2; exit 1; }
 
 # detect_public_ip 探测本机公网 IPv4：多源交叉验证，两个源不一致就拒绝
 detect_public_ip() {
