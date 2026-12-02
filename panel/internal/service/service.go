@@ -11,10 +11,10 @@ import (
 
 // Status 是 systemctl show 的关键字段。
 type Status struct {
-	Active   string // active / inactive / failed
-	Sub      string // running / dead / ...
-	Since    string // 进入当前状态的时间
-	PID      string
+	Active string // active / inactive / failed
+	Sub    string // running / dead / ...
+	Since  string // 进入当前状态的时间
+	PID    string
 }
 
 const unitName = "telego.service"

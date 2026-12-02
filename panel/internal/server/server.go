@@ -21,6 +21,7 @@ type Server struct {
 	cfg     *config.PanelConfig
 	scraper *metrics.Scraper
 	mux     *http.ServeMux
+	session string // 登录会话 token，New 时生成
 }
 
 func New(cfg *config.PanelConfig) *Server {
@@ -28,16 +29,20 @@ func New(cfg *config.PanelConfig) *Server {
 		cfg:     cfg,
 		scraper: metrics.New(cfg.MetricsURL),
 		mux:     http.NewServeMux(),
+		session: newSessionToken(),
 	}
 	s.routes()
 	return s
 }
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("/api/login", s.handleLogin)
+	s.mux.HandleFunc("/api/logout", s.handleLogout)
 	s.mux.HandleFunc("/api/state", s.withAuth(s.handleState))
 	s.mux.HandleFunc("/api/users/add", s.withAuth(s.handleUserAdd))
 	s.mux.HandleFunc("/api/users/", s.withAuth(s.handleUserSub))
 	s.mux.HandleFunc("/assets/", s.handleAssets)
+	s.mux.HandleFunc("/login", s.handleLoginPage)
 	s.mux.HandleFunc("/", s.withAuth(s.handleIndex))
 }
 
@@ -49,18 +54,24 @@ func (s *Server) Run() error {
 
 // ---- 中间件 ----
 
+// withAuth 双通道认证：
+//   - 浏览器：登录会话 cookie（/api/login 签发）
+//   - 脚本/curl：HTTP Basic（面板 user + 明文密码，适配自动化）
+//     API 返回 JSON 401 而不是 WWW-Authenticate，避免浏览器弹原生登录框
+//     与自绘登录页打架。
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		u, p, ok := r.BasicAuth()
-		hashOK := s.cfg.Auth.BcryptHash != ""
-		// 用户名常量时间比较；密码校验交给 bcrypt（在 checkPassword）
-		userOK := subtle.ConstantTimeCompare([]byte(u), []byte(s.cfg.Auth.User)) == 1
-		if !ok || !userOK || !hashOK || !checkPassword(p, s.cfg.Auth.BcryptHash) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="mtproxy-dashboard"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if s.sessionOK(r) {
+			next(w, r)
 			return
 		}
-		next(w, r)
+		u, p, ok := r.BasicAuth()
+		userOK := ok && subtle.ConstantTimeCompare([]byte(u), []byte(s.cfg.Auth.User)) == 1
+		if userOK && s.cfg.Auth.BcryptHash != "" && checkPassword(p, s.cfg.Auth.BcryptHash) {
+			next(w, r)
+			return
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 	}
 }
 
@@ -68,11 +79,11 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 
 // apiState 是 GET /api/state 的响应体。
 type apiState struct {
-	Service *service.Status          `json:"service,omitempty"`
-	Config  map[string]any           `json:"config"`
-	Users   []apiUser                `json:"users"`
+	Service *service.Status              `json:"service,omitempty"`
+	Config  map[string]any               `json:"config"`
+	Users   []apiUser                    `json:"users"`
 	Metrics map[string]metrics.UserStats `json:"metrics"`
-	Totals  metrics.Totals           `json:"totals"`
+	Totals  metrics.Totals               `json:"totals"`
 }
 
 type apiUser struct {
@@ -193,6 +204,21 @@ func (s *Server) handleUserSub(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// handleLoginPage 返回登录页（未登录时 index 的 JS 会跳转过来）。
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if s.sessionOK(r) {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	b, err := webFS.ReadFile("web/login.html")
+	if err != nil {
+		http.Error(w, "login page missing", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(b)
 }
 
 // ---- 静态资源 ----

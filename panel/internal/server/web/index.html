@@ -26,6 +26,7 @@
   <div class="cell"><div class="k">连接</div><div class="v" id="total-conns">—</div></div>
   <div class="cell"><div class="k">出站</div><div class="v" id="total-tx">—</div></div>
   <button class="theme-toggle" title="切换主题">◐</button>
+  <button class="theme-toggle" id="btn-logout" title="退出登录">⎋</button>
 </nav>
 
 <div class="container">
@@ -127,12 +128,15 @@ function renderUsers() {
 }
 
 function refresh() {
-  fetch('/api/state').then(function (r) { return r.json(); }).then(function (d) {
+  fetch('/api/state').then(function (r) {
+    if (r.status === 401) { location.href = '/login'; throw new Error('unauthorized'); }
+    return r.json();
+  }).then(function (d) {
     state.metrics = d.metrics || {};
     state.users = d.users || [];
     renderStatus(d.service, d.config, d.totals || {});
     renderUsers();
-  }).catch(function () { toast('刷新失败', true); });
+  }).catch(function (e) { if (e.message !== 'unauthorized') toast('刷新失败', true); });
 }
 
 document.getElementById('btn-add').addEventListener('click', function () {
@@ -178,6 +182,10 @@ document.getElementById('user-tbl').addEventListener('click', function (e) {
         refresh();
       });
   }
+});
+
+document.getElementById('btn-logout').addEventListener('click', function () {
+  fetch('/api/logout', { method: 'POST' }).then(function () { location.href = '/login'; });
 });
 
 refresh();
