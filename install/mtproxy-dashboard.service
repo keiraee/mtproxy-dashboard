@@ -1,0 +1,16 @@
+[Unit]
+Description=MTProxy Dashboard panel
+After=network-online.target telego.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/srv/mtproxy/panel/panel -config /srv/mtproxy/panel/panel.toml
+WorkingDirectory=/srv/mtproxy/panel
+Restart=on-failure
+RestartSec=3
+# 面板需要 root：写 telego 配置、SIGHUP 热重载、读 systemctl
+NoNewPrivileges=no
+
+[Install]
+WantedBy=multi-user.target

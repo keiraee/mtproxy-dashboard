@@ -1,0 +1,27 @@
+[Unit]
+Description=Telego MTProxy (mtproxy-dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/srv/mtproxy/telego/telego run -c /srv/mtproxy/telego/config.toml
+WorkingDirectory=/srv/mtproxy/telego
+Restart=on-failure
+RestartSec=3
+# 端口 443 需要 CAP_NET_BIND_SERVICE；其余全部剥离
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/mtproxy/telego
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+# SIGHUP 热重载由面板（root）发送到本服务主进程
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
