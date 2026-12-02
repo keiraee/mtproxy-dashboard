@@ -7,3 +7,5 @@ dist/
 # 运行时状态（部署机生成，不入库）
 *.session
 config.toml.bak
+*.exe~
+panel/panel.exe
