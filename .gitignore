@@ -1,0 +1,9 @@
+# 构建产物
+panel/panel
+panel/panel.exe
+dist/
+*.tar.gz
+
+# 运行时状态（部署机生成，不入库）
+*.session
+config.toml.bak
