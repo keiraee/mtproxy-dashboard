@@ -6,3 +6,4 @@ mask-host = "www.microsoft.com"
 
 [secrets]
 alice = "0123456789abcdef0123456789abcdef"
+carol = "1afbaf8aa28bcf8788335978b93c3380"
