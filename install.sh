@@ -12,21 +12,28 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/keiraee/mtproxy-dashboard"
+DIST_ASSET="mtproxy-dist.tar.gz"
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 走 curl 管道执行时 SELF_DIR 是 /tmp，需要先落盘仓库
+# 走 curl 管道执行时 SELF_DIR 是 /tmp：下载发行包（单一 tarball 资产）+ 哈希校验 + 解包
+# 不再依赖 archive/refs 下载源码（分支改名/版本号都会炸），发行包跟着 release 走。
 if [ ! -f "$SELF_DIR/install/install.sh" ]; then
   WORK="$(mktemp -d)"
   trap 'rm -rf "$WORK"' EXIT
-  REF="${REPO_REF:-main}"
-  URL="$REPO_URL/archive/refs/tags/$REF.tar.gz"
-  # gh-proxy 兜底（国内）
-  fetch() { curl -fsSL "$1" -o "$WORK/src.tgz"; }
-  fetch "$URL" || fetch "https://gh-proxy.com/$URL" || {
-    echo "[x] 源码下载失败（检查网络或 REPO_REF 版本号）"; exit 1;
-  }
-  tar -xzf "$WORK/src.tgz" -C "$WORK"
-  SELF_DIR="$(echo "$WORK"/*)"
+  REF="${REPO_REF:-latest}"
+  if [ "$REF" = "latest" ]; then
+    BASE="$REPO_URL/releases/latest/download"
+  else
+    BASE="$REPO_URL/releases/download/$REF"
+  fi
+  fetch() { curl -fsSL "$1" -o "$2"; }
+  fetch "$BASE/$DIST_ASSET" "$WORK/dist.tgz"     || fetch "https://gh-proxy.com/$BASE/$DIST_ASSET" "$WORK/dist.tgz"     || { echo "[x] 发行包下载失败（检查网络；国内确认 gh-proxy.com 可达）"; exit 1; }
+  fetch "$BASE/$DIST_ASSET.sha256" "$WORK/dist.tgz.sha256"     || fetch "https://gh-proxy.com/$BASE/$DIST_ASSET.sha256" "$WORK/dist.tgz.sha256"     || { echo "[x] 校验文件下载失败"; exit 1; }
+  # 哈希校验（sha256 文件格式：<hex>  <filename>）
+  echo "$(awk '{print $1}' "$WORK/dist.tgz.sha256")  $WORK/dist.tgz" | sha256sum -c --quiet     || { echo "[x] 发行包 SHA256 校验失败，拒绝安装"; exit 1; }
+  mkdir -p "$WORK/dist"
+  tar -xzf "$WORK/dist.tgz" -C "$WORK/dist"
+  SELF_DIR="$WORK/dist"
 fi
 
 log()  { echo -e "\033[1;32m[+]\033[0m $*"; }
