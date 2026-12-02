@@ -5,6 +5,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=dns.sh
+. "$REPO_ROOT/install/dns.sh"
 ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64)  TG=telego-linux-amd64;  PN=panel-linux-amd64 ;;
@@ -102,7 +104,6 @@ EOF
 }
 
 install_nginx() {
-  DOMAIN="$DOMAIN"
   # 追加式站点：不覆盖已有配置
   CONF=/etc/nginx/sites-available/mtproxy.conf
   if [ -f "$CONF" ]; then
@@ -156,6 +157,7 @@ case "${1:-help}" in
   install)
     verify_hashes
     install_packages
+    setup_dns          # ← DNS 全自动（DuckDNS/Cloudflare/手动三档）
     install_telego
     install_panel
     install_nginx

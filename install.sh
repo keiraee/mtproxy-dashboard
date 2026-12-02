@@ -4,6 +4,11 @@
 #   bash <(curl -fsSL https://github.com/keiraee/mtproxy-dashboard/releases/latest/download/install.sh) install
 # 国内：
 #   bash <(curl -fsSL https://gh-proxy.com/https://github.com/keiraee/mtproxy-dashboard/releases/latest/download/install.sh) install
+#
+# 域名三档（全自动 DNS）：
+#   1) DuckDNS 免费子域（默认）：只问子域前缀 + token，DNS/A 记录/证书全自动
+#   2) 自有域名 + Cloudflare API Token：自动创建/更新 A 记录
+#   3) 自有域名已手动解析：直接用
 set -euo pipefail
 
 REPO_URL="https://github.com/keiraee/mtproxy-dashboard"
@@ -49,15 +54,39 @@ BANNER
 require_root() { [ "$(id -u)" = "0" ] || { echo "[x] 需要 root（sudo bash install.sh）"; exit 1; }; }
 
 ask_domain() {
-  if [ -n "${DOMAIN:-}" ]; then return; fi
-  read -rp "面板/代理域名（须已解析到本机，如 proxy.example.com）: " DOMAIN
-  [ -n "$DOMAIN" ] || { echo "[x] 域名必填"; exit 1; }
-  # 简单校验：必须能解析回本机公网 IP（宽松：只查解析存在）
-  if ! getent hosts "$DOMAIN" >/dev/null; then
-    warn "$DOMAIN 无法解析，继续可能导致证书签发失败"
-    read -rp "仍要继续? [y/N] " yn
-    [ "${yn:-n}" = "y" ] || exit 1
-  fi
+  # 已用环境变量给全的非交互路径直接放行
+  if [ -n "${DOMAIN_MODE:-}" ]; then return; fi
+  echo
+  echo "域名来源（DNS 全自动，三选一）："
+  echo "  1) DuckDNS 免费子域 【推荐】—— 只要一个 token，其余全自动"
+  echo "  2) 自己的域名 + Cloudflare API Token —— 自动建/改 A 记录"
+  echo "  3) 自己的域名，我已手动把 A 记录指向本机"
+  read -rp "选择 [1/2/3，回车默认 1]: " dm
+  case "${dm:-1}" in
+    1)
+      export DOMAIN_MODE=duckdns
+      echo "  （没有 token？浏览器打开 duckdns.org 用 GitHub/Google 登录，首页就是 token）"
+      read -rp "  子域前缀（如 myproxy，最终 = myproxy.duckdns.org）: " DD_SUB
+      read -rp "  DuckDNS token: " DD_TOKEN
+      [ -n "$DD_SUB" ] && [ -n "$DD_TOKEN" ] || { echo "[x] 子域和 token 必填"; exit 1; }
+      export DD_SUB DD_TOKEN
+      ;;
+    2)
+      export DOMAIN_MODE=cloudflare
+      read -rp "  完整域名（如 proxy.example.com）: " DOMAIN
+      read -rp "  Cloudflare Zone ID（该域名概览页右下角）: " CF_ZONE
+      read -rp "  Cloudflare API Token（权限：Zone.DNS Edit）: " CF_TOKEN
+      [ -n "$DOMAIN" ] && [ -n "$CF_ZONE" ] && [ -n "$CF_TOKEN" ] || { echo "[x] 三项必填"; exit 1; }
+      export DOMAIN CF_ZONE CF_TOKEN
+      ;;
+    3)
+      export DOMAIN_MODE=manual
+      read -rp "  完整域名: " DOMAIN
+      [ -n "$DOMAIN" ] || { echo "[x] 域名必填"; exit 1; }
+      export DOMAIN
+      ;;
+    *) echo "[x] 无效选择"; exit 1 ;;
+  esac
 }
 
 do_install() {
@@ -66,7 +95,6 @@ do_install() {
   MASK_HOST="${MASK_HOST:-www.microsoft.com}" \
   BIND_PORT="${BIND_PORT:-443}" \
   PANEL_USER="${PANEL_USER:-admin}" \
-  DOMAIN="$DOMAIN" \
     bash "$SELF_DIR/install/install.sh" install
 }
 
