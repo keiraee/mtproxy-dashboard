@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MTProxy 面板</title>
+<link rel="stylesheet" href="/assets/style.css">
+<style>
+/* 页面级少量补充，通用样式都在 style.css */
+.grid-2 { display: grid; grid-template-columns: 1.1fr .9fr; gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .grid-2 { grid-template-columns: 1fr; } }
+.form-row { display: flex; gap: 8px; margin-bottom: 10px; }
+.form-row input { flex: 1; }
+.muted { color: var(--ink-3); font-size: 11px; }
+.actions { display: flex; gap: 6px; }
+</style>
+</head>
+<body>
+<nav class="nav">
+  <div class="brand"><span class="dot"></span>MTProxy 面板</div>
+  <div class="tabs">
+    <a href="/" class="active">用户</a>
+  </div>
+  <div class="spacer"></div>
+  <div class="cell"><div class="k">状态</div><div class="v" id="svc-status">…</div></div>
+  <div class="cell"><div class="k">连接</div><div class="v" id="total-conns">—</div></div>
+  <div class="cell"><div class="k">出站</div><div class="v" id="total-tx">—</div></div>
+  <button class="theme-toggle" title="切换主题">◐</button>
+</nav>
+
+<div class="container">
+  <!-- 全局状态 -->
+  <div class="card status-card">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span class="dot" id="svc-dot" style="width:9px;height:9px;border-radius:50%;background:var(--ink-3);display:inline-block;"></span>
+      <strong id="svc-title">telego 服务</strong>
+      <span class="badge off" id="svc-badge">检查中</span>
+      <span class="muted" id="svc-meta"></span>
+    </div>
+    <div class="kv-strip">
+      <div class="kv"><div class="k">域名</div><div class="v" id="cfg-host" style="font-size:14px;">—</div></div>
+      <div class="kv"><div class="k">端口</div><div class="v" id="cfg-port">—</div></div>
+      <div class="kv"><div class="k">伪装站点</div><div class="v" id="cfg-mask" style="font-size:14px;">—</div></div>
+      <div class="kv"><div class="k">用户数</div><div class="v" id="cfg-users">—</div></div>
+      <div class="kv"><div class="k">总连接</div><div class="v" id="kpi-conns">—</div></div>
+      <div class="kv"><div class="k">累计流量</div><div class="v" id="kpi-traffic">—</div></div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <!-- 用户表 -->
+    <div class="card">
+      <h2>代理用户</h2>
+      <table class="tbl" id="user-tbl">
+        <thead><tr><th>用户名</th><th>连接</th><th>流量 ↑/↓</th><th>操作</th></tr></thead>
+        <tbody id="user-tbody"><tr><td colspan="4" class="muted">加载中…</td></tr></tbody>
+      </table>
+    </div>
+
+    <!-- 添加用户 -->
+    <div class="card">
+      <h2>添加用户</h2>
+      <div class="form-row">
+        <input type="text" id="new-username" placeholder="用户名（字母数字_-，≤32位）" maxlength="32">
+        <button class="primary" id="btn-add">生成</button>
+      </div>
+      <p class="muted">生成后自动写入 telego 配置并热重载，已有连接不受影响。</p>
+      <div id="new-link-box" style="display:none;margin-top:14px;">
+        <h2>新用户链接 <span class="muted" id="new-link-user"></span></h2>
+        <div class="link-row">
+          <code id="new-link"></code>
+          <button id="btn-copy-new">复制</button>
+        </div>
+        <p class="muted">Telegram 客户端点开即用。链接不含服务器 IP，只有域名。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="/assets/app.js"></script>
+<script>
+var state = { metrics: {}, users: [] };
+
+function esc(s) {
+  var d = document.createElement('div');
+  d.textContent = s == null ? '' : String(s);
+  return d.innerHTML;
+}
+
+function renderStatus(svc, cfg, totals) {
+  var dot = document.getElementById('svc-dot');
+  var badge = document.getElementById('svc-badge');
+  var on = svc && svc.active;
+  dot.style.background = on ? 'var(--green)' : 'var(--live)';
+  badge.textContent = on ? '运行中' : '已停止';
+  badge.className = on ? 'badge on' : 'badge off';
+  document.getElementById('svc-meta').textContent = svc && svc.since ? ('自 ' + svc.since) : '';
+  document.getElementById('cfg-host').textContent = cfg.publicHost || '—';
+  document.getElementById('cfg-port').textContent = cfg.publicPort || 443;
+  document.getElementById('cfg-mask').textContent = cfg.maskHost || '—';
+  document.getElementById('cfg-users').textContent = state.users.length;
+  document.getElementById('total-conns').textContent = totals.connections || 0;
+  document.getElementById('total-tx').textContent = fmtBytes(totals.txBytes);
+  document.getElementById('kpi-conns').textContent = totals.connections || 0;
+  document.getElementById('kpi-traffic').textContent = fmtBytes((totals.txBytes||0) + (totals.rxBytes||0));
+}
+
+function renderUsers() {
+  var tbody = document.getElementById('user-tbody');
+  if (!state.users.length) {
+    tbody.innerHTML = '<tr><td colspan="4" class="muted">还没有用户，右侧添加第一个。</td></tr>';
+    return;
+  }
+  tbody.innerHTML = state.users.map(function (u) {
+    var m = state.metrics[u.name] || {};
+    var traffic = fmtBytes(m.txBytes) + ' / ' + fmtBytes(m.rxBytes);
+    return '<tr>'
+      + '<td><strong>' + esc(u.name) + '</strong></td>'
+      + '<td>' + (m.connections || 0) + '</td>'
+      + '<td>' + traffic + '</td>'
+      + '<td class="actions">'
+      + '<button data-act="link" data-name="' + esc(u.name) + '">链接</button>'
+      + '<button class="danger" data-act="del" data-name="' + esc(u.name) + '">删除</button>'
+      + '</td></tr>';
+  }).join('');
+}
+
+function refresh() {
+  fetch('/api/state').then(function (r) { return r.json(); }).then(function (d) {
+    state.metrics = d.metrics || {};
+    state.users = d.users || [];
+    renderStatus(d.service, d.config, d.totals || {});
+    renderUsers();
+  }).catch(function () { toast('刷新失败', true); });
+}
+
+document.getElementById('btn-add').addEventListener('click', function () {
+  var name = document.getElementById('new-username').value.trim();
+  if (!name) { toast('先填用户名', true); return; }
+  fetch('/api/users/add', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name })
+  }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+    .then(function (res) {
+      if (!res.ok) { toast(res.j.error || '添加失败', true); return; }
+      document.getElementById('new-link-user').textContent = '@' + name;
+      document.getElementById('new-link').textContent = res.j.link;
+      document.getElementById('new-link-box').style.display = 'block';
+      document.getElementById('new-username').value = '';
+      refresh();
+    });
+});
+
+document.getElementById('btn-copy-new').addEventListener('click', function () {
+  copyText(document.getElementById('new-link').textContent, '链接');
+});
+
+document.getElementById('user-tbl').addEventListener('click', function (e) {
+  var btn = e.target.closest('button');
+  if (!btn) return;
+  var name = btn.getAttribute('data-name');
+  var act = btn.getAttribute('data-act');
+  if (act === 'link') {
+    fetch('/api/users/' + encodeURIComponent(name) + '/link')
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.error) { toast(j.error, true); return; }
+        copyText(j.link, '链接');
+      });
+  } else if (act === 'del') {
+    if (!confirm('删除用户 ' + name + '？其链接立即失效。')) return;
+    fetch('/api/users/' + encodeURIComponent(name) + '/delete', { method: 'POST' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.error) { toast(j.error, true); } else { toast('已删除'); }
+        refresh();
+      });
+  }
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
