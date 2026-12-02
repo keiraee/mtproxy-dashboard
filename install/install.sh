@@ -29,13 +29,16 @@ verify_hashes() {
 }
 
 install_packages() {
+  log "apt update…"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
+  log "安装 nginx certbot python3-certbot-nginx…"
   apt-get install -y -qq nginx certbot python3-certbot-nginx python3-bcrypt >/dev/null
-  log "nginx / certbot 依赖就绪"
+  log "依赖就绪"
 }
 
 install_telego() {
+  log "落地 $TELEGODIR（架构 $ARCH）…"
   mkdir -p "$TELEGODIR"
   gzip -dc "$REPO_ROOT/bin/$TG.gz" > "$TELEGODIR/telego"
   chmod 750 "$TELEGODIR/telego"
@@ -61,11 +64,14 @@ install_telego() {
   sed "s|ExecStart=.*|ExecStart=$TELEGODIR/telego run -c $TELEGODIR/config.toml|" \
       "$REPO_ROOT/install/telego.service" > /etc/systemd/system/telego.service
   systemctl daemon-reload
-  systemctl enable --now telego.service
-  log "telego 服务已启动"
+  systemctl enable --now telego.service >/dev/null 2>&1
+  sleep 1
+  systemctl is-active --quiet telego.service || die "telego 启动失败（journalctl -u telego 查看）"
+  log "telego 已启动（$(systemctl show telego -p MainPID --value)）"
 }
 
 install_panel() {
+  log "落地 $PANELDIR…"
   mkdir -p "$PANELDIR" /etc/mtproxy-dashboard
   gzip -dc "$REPO_ROOT/bin/$PN.gz" > "$PANELDIR/panel"
   chmod 750 "$PANELDIR/panel"
@@ -95,8 +101,11 @@ EOF
   sed "s|ExecStart=.*|ExecStart=$PANELDIR/panel -config /etc/mtproxy-dashboard/panel.toml|" \
       "$REPO_ROOT/install/mtproxy-dashboard.service" > /etc/systemd/system/mtproxy-dashboard.service
   systemctl daemon-reload
-  systemctl enable --now mtproxy-dashboard.service
-  log "面板已启动（用户 $PANEL_USER，密码 $PANEL_PASS，已写入 /root/.mtproxy-panel-credentials）"
+  systemctl enable --now mtproxy-dashboard.service >/dev/null 2>&1
+  sleep 1
+  systemctl is-active --quiet mtproxy-dashboard.service || die "面板启动失败（journalctl -u mtproxy-dashboard 查看）"
+  log "面板已启动（监听 127.0.0.1:$PANELPORT）"
+  log "面板凭据已写入 /root/.mtproxy-panel-credentials（600）"
   install -m 600 /dev/null /root/.mtproxy-panel-credentials
   echo "panel_url=https://$DOMAIN/" > /root/.mtproxy-panel-credentials
   echo "user=$PANEL_USER" >> /root/.mtproxy-panel-credentials
@@ -113,6 +122,7 @@ install_nginx() {
         "$REPO_ROOT/install/nginx-site.conf" > "$CONF"
     ln -sf "$CONF" /etc/nginx/sites-enabled/mtproxy.conf
   fi
+  log "渲染站点配置 /etc/nginx/sites-available/mtproxy.conf…"
   nginx -t || die "nginx 配置校验失败"
 
   # 证书：certbot --nginx 自动签发+续期；已有证书则跳过
@@ -126,7 +136,7 @@ install_nginx() {
     log "证书已存在，跳过签发"
   fi
   systemctl reload nginx
-  log "nginx 已配置并重载"
+  log "nginx 已重载，HTTPS 就绪"
 }
 
 open_firewall() {
@@ -144,25 +154,64 @@ smoke() {
   systemctl is-active --quiet mtproxy-dashboard.service || die "panel 未启动"
   curl -fsS "http://127.0.0.1:$PANELPORT/healthz" >/dev/null 2>&1 \
     || curl -fsS "http://127.0.0.1:$PANELPORT/" -o /dev/null || die "面板 HTTP 探活失败"
-  log "冒烟通过"
+  log "冒烟通过：两服务 active，面板 HTTP 可达"
+}
+
+print_done_banner() {
+  local cred=/root/.mtproxy-panel-credentials
+  local panel_user panel_pass
+  panel_user="$(grep -oP '^user=\K.*' "$cred" 2>/dev/null || echo admin)"
+  panel_pass="$(grep -oP '^password=\K.*' "$cred" 2>/dev/null || echo 见"$cred")"
   echo
-  echo "================ 安装完成 ================"
-  echo "面板地址 : https://$DOMAIN/   （凭据: /root/.mtproxy-panel-credentials）"
-  echo "telego   : $TELEGODIR  (systemctl status telego)"
-  echo "下一步   : 登录面板 → 添加用户 → 复制 tg:// 链接发给朋友"
-  echo "=========================================="
+  echo "============================================================"
+  echo " 安装完成"
+  echo "============================================================"
+  echo "面板地址：https://$DOMAIN/"
+  echo "面板账号：$panel_user"
+  echo "面板密码：$panel_pass"
+  echo "以后查看账号：cat $cred"
+  echo
+  echo "下一步：浏览器登录面板 → 添加用户 → 复制 tg:// 链接发给朋友"
+  echo
+  echo "以后常用（需 root）："
+  echo "  systemctl status telego mtproxy-dashboard   # 看服务"
+  echo "  mtp uninstall                               # 卸载"
+  echo
+  echo "云控制台防火墙请放行：TCP 80、TCP 443"
+  echo "============================================================"
 }
 
 case "${1:-help}" in
   install)
+    echo
+    echo "============================================================"
+    echo " MTProxy Dashboard 安装向导"
+    echo " 一路回车 = 使用推荐默认值；要改再输入"
+    echo "============================================================"
+
+    step 1 7 "校验安装包（SHA256）"
     verify_hashes
+
+    step 2 7 "安装系统依赖（nginx / certbot）"
     install_packages
-    setup_dns          # ← DNS 全自动（DuckDNS/Cloudflare/手动三档）
+
+    step 3 7 "域名与 DNS（全自动）"
+    setup_dns          # DuckDNS/Cloudflare/手动三档，产出 DOMAIN + 传播确认
+
+    step 4 7 "部署 telego 内核"
     install_telego
+
+    step 5 7 "部署管理面板"
     install_panel
+
+    step 6 7 "配置 HTTPS（Nginx + Let's Encrypt）"
     install_nginx
+
+    step 7 7 "放行防火墙并冒烟验证"
     open_firewall
     smoke
+
+    print_done_banner
     ;;
   *) die "用法: install.sh install";;
 esac
